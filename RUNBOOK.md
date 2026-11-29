@@ -101,6 +101,10 @@
 
    trending 仓同理（跑 `trending.py`）。推完两仓各 `gh workflow run daily.yml -R fcxuu/<repo>` 手动派发云端补一轮（云端守卫会自动跳过已有数据，不会重复提交），再用 `/jobs` 复核守卫是否 skipped；**推送结果一律以 git 侧 `origin/main` 为准**，raw 可能有数分钟 CDN 缓存滞后（带 cache-buster query 再验）。
 
+   **采集源失败处置（2026-11-27 起多次实测）**：
+   - 单源报 IncompleteRead / RemoteDisconnected，生成出来的 digest 会失真（消失数暴涨、变更被清零）——因为 collector 的 diff 是「与本次运行开始时的 index 文件」比较，若上次失败已写出部分索引就会自我参照。**正确处理：git checkout -- data 重置到昨日提交态，再整轮重跑**；只有「来源健康度」三源全 ok 的产物才能落盘。
+   - 大文件下载（awesome-catalog tarball 约 9.8MB）在链路抖动时会被反复截断，整轮重跑往往每一轮都有某个源失败（2026-11-30 连跑 8 轮仍失败）→ 改用**一次性包装脚本做 fetch 级重试**：sys.path.insert 后 import collector，monkeypatch 替换 collector.fetch（逐块 read(65536) 拼接、捕获 IncompleteRead、最多重试 6–7 次、非 binary 时 json.loads），再调用 collector.main()。通常一轮即三源全 ok。脚本放 /tmp，**勿提交进仓库**。
+
 3. 拉取当日数据（raw 地址同 2.0）。**trending 若小节尾带「> 来源:近似搜索(官方 trending 页解析失败)」→ 先重跑 `python3 trending.py` 重取官方榜**（幂等替换当日小节，index.jsonl 同日行同步替换）；重跑仍失败才按近似值播报并注明。
 4. 按第 3 节格式交付播报。
 
@@ -149,6 +153,8 @@
 2026-10-20 实测：新会话直接调宿主 RPC `schedule/delete`（payload = 旧任务 id + 旧会话 sessionId），两条均返回 `deleted: true`，旧会话 `schedule/list` 归零。
 
 ## 6. 变更记录
+
+- 2026-11-30 v11：新增「采集源失败处置」（§2.2 第 2 步）：单源失败须 git checkout -- data 重置后整轮重跑、三源全 ok 才落盘；大文件反复截断时改用 fetch 级重试包装脚本（monkeypatch collector.fetch；本轮连跑 8 轮整轮重跑均失败、包装后一次成功）。
 
 - 2026-11-20 v10：02:30 提醒迟到（11:41 执行）时云端计划轮已在 09:44/09:47 CST 跑成 → 直接取远端数据播报、无兜底无派发；并实测云端 commit 作者为 fcxuu 身份、贡献格子 L1（§2.3 补更正，修正 v5 的「云端轮必 L0」默认）。
 
