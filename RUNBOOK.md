@@ -104,6 +104,7 @@
    **采集源失败处置（2026-11-27 起多次实测）**：
    - 单源报 IncompleteRead / RemoteDisconnected，生成出来的 digest 会失真（消失数暴涨、变更被清零）——因为 collector 的 diff 是「与本次运行开始时的 index 文件」比较，若上次失败已写出部分索引就会自我参照。**正确处理：git checkout -- data 重置到昨日提交态，再整轮重跑**；只有「来源健康度」三源全 ok 的产物才能落盘。
    - 大文件下载（awesome-catalog tarball 约 9.8MB）在链路抖动时会被反复截断，整轮重跑往往每一轮都有某个源失败（2026-11-30 连跑 8 轮仍失败）→ 改用**一次性包装脚本做 fetch 级重试**：sys.path.insert 后 import collector，monkeypatch 替换 collector.fetch（逐块 read(65536) 拼接、捕获 IncompleteRead、最多重试 6–7 次、非 binary 时 json.loads），再调用 collector.main()。通常一轮即三源全 ok。脚本放 /tmp，**勿提交进仓库**。
+   - 若 fetch 级重试也救不回来（2026-12-01 实测本机 8 轮全失败、curl 连试 25 次仅第 25 次成功）→ **直接派发云端 workflow 让 GitHub runner 采集**：`gh workflow run daily.yml -R fcxuu/<repo>`，等 run success 后 `git -c http.version=HTTP/1.1 pull` 取产物（云端网络正常，通常一次成功），不要继续在本机空转。
 
 3. 拉取当日数据（raw 地址同 2.0）。**trending 若小节尾带「> 来源:近似搜索(官方 trending 页解析失败)」→ 先重跑 `python3 trending.py` 重取官方榜**（幂等替换当日小节，index.jsonl 同日行同步替换）；重跑仍失败才按近似值播报并注明。
 4. 按第 3 节格式交付播报。
@@ -153,6 +154,8 @@
 2026-10-20 实测：新会话直接调宿主 RPC `schedule/delete`（payload = 旧任务 id + 旧会话 sessionId），两条均返回 `deleted: true`，旧会话 `schedule/list` 归零。
 
 ## 6. 变更记录
+
+- 2026-12-03 v12：§2.2 第 2 步「采集源失败处置」补第三条——本地 fetch 级重试仍失败时改派发云端 workflow 用 GitHub runner 采集（2026-12-01 实测 run 46491427719 一次成功）。另记：云端计划轮 cron 为 20:00/20:15 UTC（04:00/04:15 CST），但 GitHub 侧会大幅延迟/漂移，延迟轮在北京时间 00:00 之后执行时直接产出「当日」数据（2026-12-03 数据即 12-02T16:00Z 的 schedule 轮产出）→ 02:30 提醒执行时**务必先查远端**，有数就取远端，不做本地兜底、不派发。
 
 - 2026-11-30 v11：新增「采集源失败处置」（§2.2 第 2 步）：单源失败须 git checkout -- data 重置后整轮重跑、三源全 ok 才落盘；大文件反复截断时改用 fetch 级重试包装脚本（monkeypatch collector.fetch；本轮连跑 8 轮整轮重跑均失败、包装后一次成功）。
 
